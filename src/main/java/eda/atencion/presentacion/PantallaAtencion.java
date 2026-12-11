@@ -27,6 +27,7 @@ import javax.swing.JButton;
 import javax.swing.JComboBox;
 import javax.swing.JComponent;
 import javax.swing.JLabel;
+import javax.swing.JOptionPane;
 import javax.swing.JPanel;
 import javax.swing.JPasswordField;
 import javax.swing.JScrollPane;
@@ -57,7 +58,7 @@ public final class PantallaAtencion extends JPanel {
     private final JComboBox<Metodo> metodoSolicitud = new JComboBox<>(Metodo.values());
     private final DefaultTableModel estudiantes = modelo("Código", "Nombre", "Carrera");
     private final DefaultTableModel solicitudes = modelo(
-            "Solicitud", "Estudiante", "Dependencia", "Descripción", "Prioridad", "Estado", "Fecha");
+            "Solicitud", "Estudiante", "Dependencia", "Descripción", "Prioridad", "Estado", "Fecha", "Ventanilla");
     private boolean pantallaActiva = true;
 
     public PantallaAtencion(SesionAtencion sesion, Runnable alCerrarSesion) {
@@ -70,9 +71,11 @@ public final class PantallaAtencion extends JPanel {
             pestanas.addTab("Estudiantes", panelEstudiantes());
             pestanas.addTab("Cuentas", panelCuentas());
             pestanas.addTab("Solicitudes", panelSolicitudes());
+            pestanas.addTab("Historial", new PanelHistorial(sesion));
             pestanas.addTab("Evaluación", panelComparacion());
         } else {
             pestanas.addTab("Mis solicitudes", panelSolicitudes());
+            pestanas.addTab("Historial", new PanelHistorial(sesion));
         }
         add(pestanas, BorderLayout.CENTER);
         estado.setName("estado");
@@ -140,14 +143,7 @@ public final class PantallaAtencion extends JPanel {
                 "El encargado registra el código, el nombre y la carrera.");
         superior.add(fila(etiqueta("Código", codigo), codigo, etiqueta("Nombre", nombre), nombre,
                 etiqueta("Carrera", carrera), carrera));
-        superior.add(fila(boton("Registrar estudiante", "registrarEstudiante", () -> {
-            Estudiante estudiante = sesion.registrarEstudiante(codigo.getText(), nombre.getText(), carrera.getText());
-            codigo.setText("");
-            nombre.setText("");
-            carrera.setText("");
-            actualizarTablas();
-            informar("Estudiante " + estudiante.codigo() + " registrado y guardado.");
-        })));
+        superior.add(fila(boton("Registrar estudiante", "registrarEstudiante", this::registrarEstudiante)));
         superior.add(Box.createVerticalStrut(10));
         superior.add(fila(etiqueta("Buscar por código", claveEstudiante), claveEstudiante, metodoEstudiante,
                 boton("Buscar", "consultarEstudiante", this::buscarEstudiante),
@@ -162,6 +158,15 @@ public final class PantallaAtencion extends JPanel {
         return conTabla(superior, estudiantes, "tablaEstudiantes");
     }
 
+    private void registrarEstudiante() throws IOException {
+        Estudiante estudiante = sesion.registrarEstudiante(codigo.getText(), nombre.getText(), carrera.getText());
+        codigo.setText("");
+        nombre.setText("");
+        carrera.setText("");
+        actualizarTablas();
+        informar("Estudiante " + estudiante.codigo() + " registrado y guardado.");
+    }
+
     private void buscarEstudiante() {
         Metodo metodo = (Metodo) metodoEstudiante.getSelectedItem();
         Estudiante encontrado = sesion.buscarEstudiante(claveEstudiante.getText(), metodo);
@@ -173,6 +178,22 @@ public final class PantallaAtencion extends JPanel {
         JPanel panel = new JPanel(new BorderLayout());
         panel.setBackground(FONDO);
         panel.setBorder(BorderFactory.createEmptyBorder(15, 15, 15, 15));
+        JPanel formularios = new JPanel();
+        formularios.setOpaque(false);
+        formularios.setLayout(new BoxLayout(formularios, BoxLayout.Y_AXIS));
+        formularios.add(formularioCuentaEstudiante());
+        if (sesion.puedeCrearEncargados()) {
+            formularios.add(Box.createVerticalStrut(20));
+            formularios.add(formularioCuentaEncargado());
+        }
+        JScrollPane scroll = new JScrollPane(formularios);
+        scroll.setBorder(BorderFactory.createEmptyBorder());
+        scroll.getViewport().setBackground(FONDO);
+        panel.add(scroll, BorderLayout.CENTER);
+        return panel;
+    }
+
+    private JPanel formularioCuentaEstudiante() {
         JPanel formulario = zonaSuperior("Crear acceso de estudiante",
                 "Registra al estudiante primero. Elige un usuario y una contraseña de al menos 8 caracteres.");
         JTextField codigoCuenta = campo("codigoCuenta", 13);
@@ -194,14 +215,40 @@ public final class PantallaAtencion extends JPanel {
                 contrasena.setText("");
             }
         })));
-        panel.add(formulario, BorderLayout.NORTH);
-        return panel;
+        return formulario;
+    }
+
+    private JPanel formularioCuentaEncargado() {
+        JPanel formulario = zonaSuperior("Agregar encargado",
+                "Asigna una dependencia y una contraseña de al menos 8 caracteres.");
+        JTextField usuario = campo("usuarioNuevoEncargado", 20);
+        JPasswordField contrasena = new JPasswordField(20);
+        contrasena.setName("contrasenaNuevoEncargado");
+        JComboBox<Dependencia> destino = new JComboBox<>(Dependencia.values());
+        destino.setName("dependenciaNuevoEncargado");
+        formulario.add(fila(etiqueta("Usuario", usuario), usuario));
+        formulario.add(fila(etiqueta("Contraseña", contrasena), contrasena));
+        formulario.add(fila(etiqueta("Dependencia", destino), destino));
+        formulario.add(fila(boton("Crear encargado", "crearEncargado", () -> {
+            char[] clave = contrasena.getPassword();
+            try {
+                Dependencia seleccionada = (Dependencia) destino.getSelectedItem();
+                sesion.crearCuentaEncargado(usuario.getText(), clave, seleccionada);
+                usuario.setText("");
+                informar("Cuenta de encargado creada para " + seleccionada + ".");
+            } finally {
+                Arrays.fill(clave, '\0');
+                contrasena.setText("");
+            }
+        })));
+        return formulario;
     }
 
     private JPanel panelSolicitudes() {
         JPanel superior;
         if (sesion.esEncargado()) {
-            superior = zonaSuperior("Solicitudes de " + sesion.dependencia(), "Busca y ordena los pedidos de tu dependencia.");
+            superior = zonaSuperior("Solicitudes de " + sesion.dependencia(),
+                    "Escribe el ID para buscar, editar la descripción o retirar un pedido pendiente.");
         } else {
             superior = zonaSuperior("Nueva solicitud",
                     "Selecciona una dependencia. Tu pedido se registrará como pendiente con prioridad normal.");
@@ -216,7 +263,45 @@ public final class PantallaAtencion extends JPanel {
                     mostrarSolicitudes(sesion.solicitudes());
                     informar("Solicitudes en orden de registro.");
                 })));
+        if (sesion.esEncargado()) {
+            superior.add(fila(boton("Editar descripción", "editarSolicitud", this::editarSolicitud),
+                    boton("Retirar solicitud", "retirarSolicitud", this::retirarSolicitud)));
+        }
         return conTabla(superior, solicitudes, "tablaSolicitudes");
+    }
+
+    private void editarSolicitud() throws IOException {
+        Solicitud solicitud = sesion.buscarSolicitud(claveSolicitud.getText(), Metodo.HASH);
+        if (solicitud == null || solicitud.estado() != Solicitud.Estado.PENDIENTE) {
+            avisar("Escribe el ID de una solicitud pendiente de tu dependencia.");
+            return;
+        }
+        JTextArea nuevaDescripcion = new JTextArea(solicitud.descripcion(), 4, 32);
+        nuevaDescripcion.setLineWrap(true);
+        nuevaDescripcion.setWrapStyleWord(true);
+        int opcion = JOptionPane.showConfirmDialog(this, new JScrollPane(nuevaDescripcion),
+                "Editar " + solicitud.numero(), JOptionPane.OK_CANCEL_OPTION);
+        if (opcion == JOptionPane.OK_OPTION) {
+            sesion.modificarDescripcion(solicitud.numero(), nuevaDescripcion.getText());
+            actualizarTablas();
+            informar("Descripción actualizada para " + solicitud.numero() + ".");
+        }
+    }
+
+    private void retirarSolicitud() throws IOException {
+        Solicitud solicitud = sesion.buscarSolicitud(claveSolicitud.getText(), Metodo.HASH);
+        if (solicitud == null || solicitud.estado() != Solicitud.Estado.PENDIENTE) {
+            avisar("Escribe el ID de una solicitud pendiente de tu dependencia.");
+            return;
+        }
+        int opcion = JOptionPane.showConfirmDialog(this,
+                "¿Retirar " + solicitud.numero() + " de las solicitudes activas?",
+                "Retirar solicitud", JOptionPane.YES_NO_OPTION);
+        if (opcion == JOptionPane.YES_OPTION) {
+            sesion.retirarSolicitud(solicitud.numero());
+            actualizarTablas();
+            informar(solicitud.numero() + " retirada. Puedes consultarla en Historial.");
+        }
     }
 
     private void agregarFormularioSolicitud(JPanel superior) {
@@ -228,13 +313,15 @@ public final class PantallaAtencion extends JPanel {
         JScrollPane texto = new JScrollPane(descripcion);
         texto.setPreferredSize(new Dimension(430, 62));
         superior.add(fila(etiqueta("Descripción", descripcion), texto,
-                boton("Enviar solicitud", "registrarSolicitud", () -> {
-                    Dependencia destino = (Dependencia) dependencia.getSelectedItem();
-                    Solicitud nueva = sesion.registrarSolicitud(destino, descripcion.getText());
-                    descripcion.setText("");
-                    actualizarTablas();
-                    informar("Solicitud " + nueva.numero() + " registrada y guardada.");
-                })));
+                boton("Enviar solicitud", "registrarSolicitud", this::enviarSolicitud)));
+    }
+
+    private void enviarSolicitud() throws IOException {
+        Dependencia destino = (Dependencia) dependencia.getSelectedItem();
+        Solicitud nueva = sesion.registrarSolicitud(destino, descripcion.getText());
+        descripcion.setText("");
+        actualizarTablas();
+        informar("Solicitud " + nueva.numero() + " registrada. Ventanilla " + nueva.ventanilla() + ".");
     }
 
     private void buscarSolicitud() {
@@ -341,8 +428,8 @@ public final class PantallaAtencion extends JPanel {
         tabla.setRowHeight(27);
         tabla.setFillsViewportHeight(true);
         tabla.setSelectionMode(javax.swing.ListSelectionModel.SINGLE_SELECTION);
-        int[] anchos = modelo.getColumnCount() == 7
-                ? new int[]{65, 100, 150, 365, 90, 100, 155}
+        int[] anchos = modelo.getColumnCount() == 8
+                ? new int[]{60, 90, 140, 320, 80, 90, 125, 80}
                 : new int[]{100, 255, 255};
         for (int i = 0; i < anchos.length; i++) {
             tabla.getColumnModel().getColumn(i).setPreferredWidth(anchos[i]);
@@ -370,7 +457,7 @@ public final class PantallaAtencion extends JPanel {
         solicitudes.setRowCount(0);
         for (Solicitud s : datos) solicitudes.addRow(new Object[] {
                 s.numero(), s.codigoEstudiante(), s.dependencia(), s.descripcion(),
-                s.prioridad(), s.estado(), FECHA.format(s.fechaRegistro())
+                s.prioridad(), s.estado(), FECHA.format(s.fechaRegistro()), s.ventanilla() == 0 ? "—" : s.ventanilla()
         });
     }
 
@@ -378,7 +465,7 @@ public final class PantallaAtencion extends JPanel {
         estado.setForeground(ACENTO);
         if (sesion.esEncargado()) {
             mensaje += "   ·   Capacidad de " + sesion.capacidadEstudiantes()
-                    + " estudiantes y " + sesion.capacidadSolicitudes() + " solicitudes.";
+                    + " estudiantes.";
         }
         estado.setText(mensaje);
     }

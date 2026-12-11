@@ -40,27 +40,37 @@ public final class Algoritmos {
     }
 
     /** Ordena por mezcla. Usa O(n log n) en tiempo y O(n) de memoria auxiliar. */
-    public static <T> void ordenarMezcla(T[] datos, Comparator<T> comparar) {
+    public static <TipoElemento> void ordenarMezcla(TipoElemento[] datos, Comparator<TipoElemento> comparar) {
         Object[] auxiliar = new Object[datos.length];
         mezclarRango(datos, auxiliar, comparar, 0, datos.length);
     }
 
     @SuppressWarnings("unchecked")
-    private static <T> void mezclarRango(T[] datos, Object[] auxiliar,
-                                         Comparator<T> comparar, int inicio, int fin) {
-        if (fin - inicio < 2) return;
+    private static <TipoElemento> void mezclarRango(TipoElemento[] datos, Object[] auxiliar,
+                                                   Comparator<TipoElemento> comparar, int inicio, int fin) {
+        if (fin - inicio < 2) {
+            return;
+        }
         int medio = inicio + (fin - inicio) / 2;
         mezclarRango(datos, auxiliar, comparar, inicio, medio);
         mezclarRango(datos, auxiliar, comparar, medio, fin);
-        int izq = inicio;
-        int der = medio;
-        for (int i = inicio; i < fin; i++) {
-            if (izq < medio && (der == fin || comparar.compare(datos[izq], datos[der]) <= 0)) {
-                auxiliar[i] = datos[izq++];
+
+        // Las dos mitades ya están ordenadas. Elegimos el menor elemento que queda.
+        int izquierda = inicio;
+        int derecha = medio;
+        for (int posicion = inicio; posicion < fin; posicion++) {
+            boolean tomarIzquierda = izquierda < medio
+                    && (derecha == fin || comparar.compare(datos[izquierda], datos[derecha]) <= 0);
+            if (tomarIzquierda) {
+                auxiliar[posicion] = datos[izquierda];
+                izquierda++;
             } else {
-                auxiliar[i] = datos[der++];
+                auxiliar[posicion] = datos[derecha];
+                derecha++;
             }
         }
-        for (int i = inicio; i < fin; i++) datos[i] = (T) auxiliar[i];
+        for (int posicion = inicio; posicion < fin; posicion++) {
+            datos[posicion] = (TipoElemento) auxiliar[posicion];
+        }
     }
 }

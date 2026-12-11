@@ -4,11 +4,12 @@ import eda.atencion.datos.RepositorioEstado;
 import eda.atencion.datos.RepositorioEstado.Estado;
 import eda.atencion.dominio.Dependencia;
 import eda.atencion.dominio.Estudiante;
+import eda.atencion.dominio.MovimientoSolicitud;
 import eda.atencion.dominio.Solicitud;
+import eda.atencion.estructuras.ListaDoble;
 import eda.atencion.estructuras.Registro;
 import eda.atencion.estructuras.Registro.Metodo;
 import java.io.IOException;
-import java.time.LocalDateTime;
 import java.util.Arrays;
 import java.util.Comparator;
 import java.util.Locale;
@@ -18,67 +19,61 @@ public final class GestorAtencion {
     public static final int CAPACIDAD_FIJA = 64;
     private final RepositorioEstado repositorio;
     private Registro<Estudiante, String> estudiantes;
-    private Registro<Solicitud, Long> solicitudes;
+    private final GestorSolicitudes solicitudes;
     private boolean arregloRedimensionable;
-    private long ultimoId;
-    private long ultimoTurno;
 
     public GestorAtencion(RepositorioEstado repositorio) throws IOException {
         this.repositorio = repositorio;
         Estado estado = repositorio.cargar();
         try {
-            crearRegistros(estado, true);
+            cargarEstudiantes(estado.estudiantes(), true);
+            for (MovimientoSolicitud movimiento : estado.movimientos()) {
+                String codigo = movimiento.solicitud().codigoEstudiante();
+                if (estudiantes.buscar(codigo, Metodo.HASH) == null) {
+                    throw new IllegalArgumentException("La solicitud apunta a un estudiante sin registro.");
+                }
+            }
+            solicitudes = new GestorSolicitudes(repositorio, estado.movimientos());
         } catch (IllegalArgumentException error) {
-            throw new IOException("El archivo tiene referencias o claves inválidas.", error);
-        }
-        for (Solicitud solicitud : estado.solicitudes()) {
-            ultimoId = Math.max(ultimoId, solicitud.id());
-            ultimoTurno = Math.max(ultimoTurno, solicitud.ordenEntradaCola());
+            throw new IOException("El archivo tiene referencias o claves inválidas. " + error.getMessage(), error);
         }
     }
 
     /** Permite probar ambos arreglos sobre el mismo conjunto de registros. */
     public void cambiarModo(boolean dinamico) {
-        crearRegistros(new Estado(estudiantes.listar(), solicitudes.listar()), dinamico);
+        if (!dinamico && (estudiantes.listar().length > CAPACIDAD_FIJA || solicitudes.cantidad() > CAPACIDAD_FIJA)) {
+            throw new IllegalArgumentException("Algún registro supera la capacidad fija de 64.");
+        }
+        cargarEstudiantes(estudiantes.listar(), dinamico);
     }
 
     public boolean usaArregloRedimensionable() {
         return arregloRedimensionable;
     }
 
-    private void crearRegistros(Estado estado, boolean dinamico) {
-        if (!dinamico && (estado.estudiantes().length > CAPACIDAD_FIJA
-                       || estado.solicitudes().length > CAPACIDAD_FIJA)) {
-            throw new IllegalArgumentException("Algún registro supera la capacidad fija de 64.");
-        }
-        var registroEstudiantes = new Registro<Estudiante, String>(
+    private void cargarEstudiantes(Estudiante[] datos, boolean dinamico) {
+        Registro<Estudiante, String> registroEstudiantes = new Registro<>(
                 CAPACIDAD_FIJA, dinamico, Estudiante::codigo, Estudiante[]::new);
-        var registroSolicitudes = new Registro<Solicitud, Long>(
-                CAPACIDAD_FIJA, dinamico, Solicitud::id, Solicitud[]::new);
-        for (Estudiante estudiante : estado.estudiantes()) {
+        for (Estudiante estudiante : datos) {
             registroEstudiantes.insertar(estudiante);
         }
-        for (Solicitud solicitud : estado.solicitudes()) {
-            if (solicitud.id() <= 0 || solicitud.ordenEntradaCola() <= 0
-                    || registroEstudiantes.buscar(solicitud.codigoEstudiante(), Metodo.HASH) == null) {
-                throw new IllegalArgumentException("La solicitud tiene un identificador o estudiante inválido.");
-            }
-            registroSolicitudes.insertar(solicitud);
-        }
         estudiantes = registroEstudiantes;
-        solicitudes = registroSolicitudes;
         arregloRedimensionable = dinamico;
     }
 
     /** Confirma el alta en memoria después de guardar el cambio completo. */
     public Estudiante registrarEstudiante(String codigo, String nombre, String carrera) throws IOException {
-        String id = normalizarCodigo(codigo);
-        if (estudiantes.buscar(id, Metodo.HASH) != null) {
+        String codigoEstudiante = normalizarCodigo(codigo);
+        if (estudiantes.buscar(codigoEstudiante, Metodo.HASH) != null) {
             throw new IllegalArgumentException("Ya existe un estudiante con ese código.");
         }
-        Estudiante nuevo = new Estudiante(id, obligatorio(nombre, "nombre", 100),
-                                              obligatorio(carrera, "carrera", 100));
-        if (!estudiantes.admiteOtro()) throw new IllegalStateException("El registro fijo está lleno.");
+        String nombreValidado = obligatorio(nombre, "nombre", 100);
+        String carreraValidada = obligatorio(carrera, "carrera", 100);
+        if (!estudiantes.admiteOtro()) {
+            throw new IllegalStateException("El registro fijo está lleno.");
+        }
+
+        Estudiante nuevo = new Estudiante(codigoEstudiante, nombreValidado, carreraValidada);
         Estudiante[] estudiantesActualizados = agregarACopia(estudiantes.listar(), nuevo);
         repositorio.guardarEstudiantes(estudiantesActualizados);
         estudiantes.insertar(nuevo);
@@ -88,21 +83,30 @@ public final class GestorAtencion {
     /** El estudiante elige la dependencia. La solicitud se crea pendiente y normal. */
     public Solicitud registrarSolicitud(String codigo, Dependencia dependencia,
                                          String descripcion) throws IOException {
-        String idEstudiante = normalizarCodigo(codigo);
-        if (estudiantes.buscar(idEstudiante, Metodo.HASH) == null) {
+        String codigoEstudiante = normalizarCodigo(codigo);
+        if (estudiantes.buscar(codigoEstudiante, Metodo.HASH) == null) {
             throw new IllegalArgumentException("El código del estudiante no está registrado.");
         }
-        if (dependencia == null) throw new IllegalArgumentException("Selecciona una dependencia.");
-        if (!solicitudes.admiteOtro()) throw new IllegalStateException("El registro fijo está lleno.");
-        Solicitud nueva = new Solicitud(Math.incrementExact(ultimoId), idEstudiante, dependencia,
-                obligatorio(descripcion, "descripción", 500), Solicitud.Prioridad.NORMAL,
-                Solicitud.Estado.PENDIENTE, LocalDateTime.now(), Math.incrementExact(ultimoTurno));
-        Solicitud[] solicitudesActualizadas = agregarACopia(solicitudes.listar(), nueva);
-        repositorio.guardarSolicitudes(solicitudesActualizadas);
-        solicitudes.insertar(nueva);
-        ultimoId = nueva.id();
-        ultimoTurno = nueva.ordenEntradaCola();
-        return nueva;
+        if (dependencia == null) {
+            throw new IllegalArgumentException("Selecciona una dependencia.");
+        }
+        if (!arregloRedimensionable && solicitudes.cantidad() >= CAPACIDAD_FIJA) {
+            throw new IllegalStateException("El registro fijo está lleno.");
+        }
+        String descripcionValidada = obligatorio(descripcion, "descripción", 500);
+        return solicitudes.registrar(codigoEstudiante, dependencia, descripcionValidada);
+    }
+
+    Solicitud modificarDescripcion(Solicitud solicitud, String descripcion) throws IOException {
+        return solicitudes.modificarDescripcion(solicitud, obligatorio(descripcion, "descripción", 500));
+    }
+
+    void retirarSolicitud(Solicitud solicitud) throws IOException {
+        solicitudes.retirar(solicitud);
+    }
+
+    ListaDoble.Cursor<MovimientoSolicitud> historialSolicitud(String numero) {
+        return solicitudes.historial(leerIdSolicitud(numero));
     }
 
     public Estudiante buscarEstudiante(String codigo, Metodo metodo) {
@@ -110,15 +114,24 @@ public final class GestorAtencion {
     }
 
     public Solicitud buscarSolicitud(String numero, Metodo metodo) {
+        return solicitudes.buscar(leerIdSolicitud(numero), metodo);
+    }
+
+    private static long leerIdSolicitud(String numero) {
         String clave = obligatorio(numero, "identificador", 24).toUpperCase(Locale.ROOT);
-        if (clave.startsWith("S")) clave = clave.substring(1);
+        if (clave.startsWith("S")) {
+            clave = clave.substring(1);
+        }
+        long id;
         try {
-            long id = Long.parseLong(clave);
-            if (id > 0) return solicitudes.buscar(id, metodo);
+            id = Long.parseLong(clave);
         } catch (NumberFormatException error) {
             throw new IllegalArgumentException("Escribe un identificador como S1.");
         }
-        throw new IllegalArgumentException("El identificador debe ser positivo.");
+        if (id <= 0) {
+            throw new IllegalArgumentException("El identificador debe ser positivo.");
+        }
+        return id;
     }
 
     public Estudiante[] estudiantes() { return estudiantes.listar(); }
@@ -130,12 +143,10 @@ public final class GestorAtencion {
     }
 
     public Solicitud[] solicitudesOrdenadas(Comparator<Solicitud> criterio) {
-        return solicitudes.listarOrdenado(criterio);
+        return solicitudes.listarOrdenadas(criterio);
     }
 
     public int capacidadEstudiantes() { return estudiantes.capacidad(); }
-
-    public int capacidadSolicitudes() { return solicitudes.capacidad(); }
 
     private static String normalizarCodigo(String codigo) {
         String id = obligatorio(codigo, "código", 24).toUpperCase(Locale.ROOT);

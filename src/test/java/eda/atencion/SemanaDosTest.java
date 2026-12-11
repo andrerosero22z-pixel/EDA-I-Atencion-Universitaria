@@ -9,6 +9,7 @@ import eda.atencion.datos.RepositorioCuentas;
 import eda.atencion.datos.RepositorioEstado;
 import eda.atencion.dominio.Dependencia;
 import eda.atencion.dominio.Estudiante;
+import eda.atencion.dominio.MovimientoSolicitud;
 import eda.atencion.dominio.Solicitud;
 import eda.atencion.estructuras.Arreglo;
 import eda.atencion.estructuras.Registro.Metodo;
@@ -24,6 +25,7 @@ import java.nio.file.Path;
 import java.util.Comparator;
 import java.util.concurrent.atomic.AtomicReference;
 import javax.swing.JButton;
+import javax.swing.JComboBox;
 import javax.swing.JPasswordField;
 import javax.swing.JTable;
 import javax.swing.JTextArea;
@@ -127,11 +129,11 @@ public class SemanaDosTest {
 
     @Test public void elFalloDeGuardadoConservaLosDatosAnteriores() throws Exception {
         RepositorioEstado fallido = new RepositorioEstado() {
-            @Override public Estado cargar() { return new Estado(new Estudiante[0], new Solicitud[0]); }
+            @Override public Estado cargar() { return new Estado(new Estudiante[0], new MovimientoSolicitud[0]); }
             @Override public void guardarEstudiantes(Estudiante[] estudiantes) throws IOException {
                 throw new IOException("Simulado");
             }
-            @Override public void guardarSolicitudes(Solicitud[] solicitudes) throws IOException {
+            @Override public void guardarMovimientos(MovimientoSolicitud[] movimientos) throws IOException {
                 throw new IOException("Simulado");
             }
         };
@@ -162,6 +164,14 @@ public class SemanaDosTest {
             campo(pantalla, "usuarioCuenta", JTextField.class).setText("ana.estudiante");
             campo(pantalla, "contrasenaCuenta", JPasswordField.class).setText("Estudiante123");
             campo(pantalla, "crearCuenta", JButton.class).doClick();
+            campo(pantalla, "usuarioNuevoEncargado", JTextField.class).setText("secretaria");
+            campo(pantalla, "contrasenaNuevoEncargado", JPasswordField.class).setText("Encargado123");
+            campo(pantalla, "dependenciaNuevoEncargado", JComboBox.class).setSelectedItem(Dependencia.SECRETARIA);
+            campo(pantalla, "crearEncargado", JButton.class).doClick();
+            SesionAtencion secretaria = acceso.iniciarSesion("secretaria", "Encargado123".toCharArray());
+            assertEquals(Dependencia.SECRETARIA, secretaria.dependencia());
+            PantallaAtencion pantallaSecretaria = new PantallaAtencion(secretaria, () -> {});
+            assertNull(buscar(pantallaSecretaria, "crearEncargado", JButton.class));
             campo(pantalla, "cerrarSesion", JButton.class).doClick();
             assertNull(sesion.get());
 
@@ -178,6 +188,9 @@ public class SemanaDosTest {
             campo(pantalla, "buscarSolicitud", JTextField.class).setText("S1");
             campo(pantalla, "consultarSolicitud", JButton.class).doClick();
             assertEquals(1, campo(pantalla, "tablaSolicitudes", JTable.class).getRowCount());
+            campo(pantalla, "idHistorial", JTextField.class).setText("S1");
+            campo(pantalla, "verHistorial", JButton.class).doClick();
+            assertTrue(campo(pantalla, "detalleHistorial", JTextArea.class).getText().contains("REGISTRADA"));
         });
         assertNotNull(abrir(carpeta).buscarSolicitud("S1", Metodo.HASH));
     }
@@ -187,6 +200,7 @@ public class SemanaDosTest {
         assertTrue(salida.contains("100 registros"));
         assertTrue(salida.contains("1,000 registros"));
         assertTrue(salida.contains("10,000 registros"));
+        assertTrue(salida.contains("Semana 3 · Listas enlazadas"));
     }
 
     private static GestorAtencion abrir(Path carpeta) throws IOException {

@@ -54,7 +54,7 @@ public final class ComparadorEficiencia {
         salida.append("Lineal O(1) · Binaria iterativa O(1) · Hash O(1).\n");
         salida.append("Preparación: mezcla O(n) auxiliar e índice hash O(n) de almacenamiento.\n");
         salida.append("Las capacidades son posiciones reservadas. Los tiempos dependen del equipo.\n");
-        return salida.toString();
+        return salida.append('\n').append(ComparadorListas.medir()).toString();
     }
 
     private static Dato[] generar(int cantidad) {

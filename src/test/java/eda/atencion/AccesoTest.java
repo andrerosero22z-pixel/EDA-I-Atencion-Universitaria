@@ -80,6 +80,38 @@ public class AccesoTest {
         assertThrows(IllegalStateException.class, () -> juan.registrarSolicitud(Dependencia.BIBLIOTECA, "Otro"));
     }
 
+    @Test public void soloLaCuentaInicialCreaEncargadosYElPermisoPersiste() throws Exception {
+        Path carpeta = temporal.newFolder().toPath();
+        char[] clave = "ClaveDePrueba123".toCharArray();
+        GestorAcceso accesoOriginal = abrir(carpeta);
+        SesionAtencion biblioteca = accesoOriginal.configurarEncargado("biblioteca", clave, Dependencia.BIBLIOTECA);
+        biblioteca.registrarEstudiante("E20", "Juan", "Matemática");
+        biblioteca.crearCuentaEstudiante("E20", "juan.e20", clave);
+
+        GestorAcceso acceso = abrir(carpeta);
+        biblioteca = acceso.iniciarSesion("biblioteca", clave);
+        assertTrue(biblioteca.puedeCrearEncargados());
+        biblioteca.crearCuentaEncargado("secretaria", clave, Dependencia.SECRETARIA);
+        SesionAtencion cuentaInicial = biblioteca;
+        assertThrows(IllegalArgumentException.class,
+                () -> cuentaInicial.crearCuentaEncargado("secretaria", clave, Dependencia.SOPORTE));
+
+        GestorAcceso reabierto = abrir(carpeta);
+        SesionAtencion secretaria = reabierto.iniciarSesion("secretaria", clave);
+        SesionAtencion estudiante = reabierto.iniciarSesion("juan.e20", clave);
+        assertFalse(secretaria.puedeCrearEncargados());
+        assertFalse(estudiante.puedeCrearEncargados());
+        assertThrows(IllegalStateException.class,
+                () -> secretaria.crearCuentaEncargado("soporte", clave, Dependencia.SOPORTE));
+        assertThrows(IllegalStateException.class,
+                () -> estudiante.crearCuentaEncargado("soporte", clave, Dependencia.SOPORTE));
+        Solicitud pedidoBiblioteca = estudiante.registrarSolicitud(Dependencia.BIBLIOTECA, "Solicitar un libro");
+        Solicitud pedidoSecretaria = estudiante.registrarSolicitud(Dependencia.SECRETARIA, "Solicitar certificado");
+        assertNull(secretaria.buscarSolicitud(pedidoBiblioteca.numero(), Metodo.HASH));
+        assertArrayEquals(new Solicitud[] {pedidoSecretaria}, secretaria.solicitudes());
+        assertArrayEquals(new Solicitud[] {pedidoBiblioteca}, reabierto.iniciarSesion("biblioteca", clave).solicitudes());
+    }
+
     private static GestorAcceso abrir(Path carpeta) throws IOException {
         GestorAtencion atencion = new GestorAtencion(new RepositorioArchivos(carpeta));
         return new GestorAcceso(new RepositorioCuentas(carpeta), atencion);

@@ -18,6 +18,16 @@ final class ArchivoCsv {
 
     private ArchivoCsv() {}
 
+    static boolean tieneEncabezado(Path archivo, String[] columnas) throws IOException {
+        if (Files.notExists(archivo)) {
+            return false;
+        }
+        try (var lector = Files.newBufferedReader(archivo, StandardCharsets.UTF_8)) {
+            String encabezado = lector.readLine();
+            return encabezado != null && encabezado.replaceFirst("^\uFEFF", "").equals(String.join(",", columnas));
+        }
+    }
+
     static <T> T[] leer(Path archivo, String[] titulos, IntFunction<T[]> crear,
                         Function<String[], T> convertir) throws IOException {
         if (Files.notExists(archivo)) return crear.apply(0);
